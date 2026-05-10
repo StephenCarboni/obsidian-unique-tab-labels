@@ -5,18 +5,12 @@ import { FileView, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
  */
 type FileTab = {
     path: string;
-    headerEl: HTMLElement;
     titleEl: HTMLElement;
 };
 
 type PrivateLeaf = WorkspaceLeaf & {
     tabHeaderEl?: unknown;
     tabHeaderInnerEl?: unknown;
-};
-
-type PrivateWorkspaceParent = {
-    containerEl?: unknown;
-    children?: unknown[];
 };
 
 /** Selector for the text element inside an Obsidian tab header. */
@@ -26,22 +20,22 @@ const TAB_TITLE_SELECTOR = '.workspace-tab-header-inner-title';
 const TAB_HEADER_SELECTOR = '.workspace-tab-header';
 
 /** Marks title elements currently owned by this plugin's DOM patch. */
-const DATA_IS_PATCHED = 'uniquePathTabLabel';
+const DATASET_IS_PATCHED = 'uniqueTabLabel';
 
 /** Stores the label value this plugin last rendered into the title element
  * so that we can avoid unnecessary DOM rewriting on every refresh. */
-const DATA_RENDERED_LABEL = 'uniquePathTabLabelValue';
+const DATASET_RENDERED_LABEL = 'uniqueTabLabelValue';
 
-/** Stores the native tab text that existed before this plugin first patched it.
+/** Stores the native tab text that existed before this plugin first patched it,
  * so that we can put the DOM back the way Obsidian had it when the plugin stops
  * managing that tab. */
-const DATA_ORIGINAL_TEXT = 'uniquePathTabLabelOriginalText';
+const DATASET_ORIGINAL_TEXT = 'uniqueTabLabelOriginalText';
 
 /**
  * Replaces file tab labels with the shortest path suffix that identifies each
  * open file among the currently open tabs.
  */
-export default class UniquePathTabLabelsPlugin extends Plugin {
+export default class UniqueTabLabelsPlugin extends Plugin {
     private refreshTimer: number | null = null;
     private unloaded = false;
 
@@ -150,18 +144,22 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
 
         const currentTitleEls = new Set<HTMLElement>();
 
-        for (const [index, tab] of fileTabs.entries()) {
-            const label = labels[index];
+        try {
+            for (const [index, tab] of fileTabs.entries()) {
+                const label = labels[index];
 
-            if (label === undefined) {
-                continue;
+                if (label === undefined) {
+                    continue;
+                }
+
+                currentTitleEls.add(tab.titleEl);
+                this.renderTabLabel(tab, label);
             }
 
-            currentTitleEls.add(tab.titleEl);
-            this.renderTabLabel(tab, label);
+            this.restoreLabelsForTabsNoLongerManaged(currentTitleEls);
+        } finally {
+            this.discardQueuedMutationRecords();
         }
-
-        this.restoreLabelsForTabsNoLongerManaged(currentTitleEls);
     }
 
     private collectFileTabs(): FileTab[] {
@@ -186,7 +184,6 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
 
             tabs.push({
                 path,
-                headerEl,
                 titleEl,
             });
         });
@@ -225,23 +222,24 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
         };
 
         const uniquePaths: UniquePath[] = [];
-        const uniqueIndexByCaseFoldedPath = new Map<string, number>();
+        const uniqueIndexByPath = new Map<string, number>();
         const uniqueIndexByOriginalPathIndex: number[] = [];
 
         for (const path of paths) {
-            const parts = this.splitVaultPath(path);
-            const caseFoldedPath = parts.join('/').toLocaleLowerCase();
+            const parts = this.splitVaultPathForLabel(path);
 
-            let uniqueIndex = uniqueIndexByCaseFoldedPath.get(caseFoldedPath);
+            let uniqueIndex = uniqueIndexByPath.get(path);
 
             if (uniqueIndex === undefined) {
                 uniqueIndex = uniquePaths.length;
-                uniqueIndexByCaseFoldedPath.set(caseFoldedPath, uniqueIndex);
+                uniqueIndexByPath.set(path, uniqueIndex);
                 uniquePaths.push({ parts });
             }
 
-            // Multiple tabs for the same full path are treated as one logical file,
-            // so duplicates are allowed to share the same rendered label.
+            // Tabs that share the exact same vault path are treated as one logical
+            // file (the dedup key above is the original path), so duplicates share
+            // the same rendered label. Note that `parts` is the display-form of the
+            // path with the .md extension stripped, not the raw vault path.
             uniqueIndexByOriginalPathIndex.push(uniqueIndex);
         }
 
@@ -310,23 +308,57 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
     }
 
     /**
+     * Splits a vault path into the parts used for the rendered label.
+     *
+     * Markdown files drop their final `.md` extension to match Obsidian's native
+     * tab labels. Other file types keep their extensions.
+     */
+    private splitVaultPathForLabel(path: string): string[] {
+        const parts = this.splitVaultPath(path);
+        const lastPart = parts.at(-1);
+
+        if (lastPart === undefined) {
+            return parts;
+        }
+
+        return [...parts.slice(0, -1), this.removeFinalMarkdownExtension(lastPart)];
+    }
+
+    private removeFinalMarkdownExtension(fileName: string): string {
+        // Only strip ".md" (case-insensitive) and only when at least one character
+        // precedes it, so a file literally named ".md" is preserved.
+        if (fileName.length > 3 && fileName.slice(-3).toLowerCase() === '.md') {
+            return fileName.slice(0, -3);
+        }
+
+        return fileName;
+    }
+
+    /**
      * Replaces the visible tab title with the computed label.
      */
     private renderTabLabel(tab: FileTab, label: string): void {
-        const { headerEl, titleEl } = tab;
+        const { titleEl } = tab;
 
         // Obsidian can repaint the title text after we patch it while preserving
         // our data attributes, so the dataset alone is not a reliable cache key.
-        if (titleEl.dataset[DATA_RENDERED_LABEL] === label && titleEl.textContent === label) {
+        if (titleEl.dataset[DATASET_RENDERED_LABEL] === label && titleEl.textContent === label) {
+            // If a previous instance left this element patched with the same label
+            // (e.g., after a plugin reload), make sure we still track it so we can
+            // restore it on unload.
+            if (titleEl.dataset[DATASET_IS_PATCHED] === 'true') {
+                this.patchedTitleEls.add(titleEl);
+            }
+
             return;
         }
 
-        if (!titleEl.dataset[DATA_ORIGINAL_TEXT]) {
-            titleEl.dataset[DATA_ORIGINAL_TEXT] = titleEl.textContent ?? '';
+        if (!titleEl.dataset[DATASET_ORIGINAL_TEXT]) {
+            titleEl.dataset[DATASET_ORIGINAL_TEXT] = titleEl.textContent ?? '';
         }
 
-        titleEl.dataset[DATA_IS_PATCHED] = 'true';
-        titleEl.dataset[DATA_RENDERED_LABEL] = label;
+        titleEl.dataset[DATASET_IS_PATCHED] = 'true';
+        titleEl.dataset[DATASET_RENDERED_LABEL] = label;
 
         titleEl.empty();
 
@@ -339,18 +371,13 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
             if (index < parts.length - 1) {
                 const slash = titleEl.ownerDocument.createElement('span');
 
-                slash.className = 'unique-path-tab-label-slash';
+                slash.className = 'unique-tab-label-slash';
                 slash.textContent = '/';
-                slash.setAttribute('aria-hidden', 'true');
-
                 fragment.appendChild(slash);
             }
         }
 
         titleEl.appendChild(fragment);
-
-        headerEl.setAttribute('aria-label', label);
-        headerEl.setAttribute('title', label);
 
         this.patchedTitleEls.add(titleEl);
     }
@@ -375,28 +402,21 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
      * Restores a title element that this plugin previously patched.
      */
     private restoreNativeTabLabel(titleEl: HTMLElement, preferredText?: string): void {
-        if (!this.patchedTitleEls.has(titleEl) && !titleEl.dataset[DATA_IS_PATCHED]) {
+        if (!this.patchedTitleEls.has(titleEl) && titleEl.dataset[DATASET_IS_PATCHED] !== 'true') {
             return;
         }
 
         // Prefer Obsidian's current display text when it is available. The stored
         // original text is only a fallback because the native label may have changed
         // while our patched DOM was visible.
-        const restoredText = preferredText ?? titleEl.dataset[DATA_ORIGINAL_TEXT] ?? titleEl.textContent ?? '';
+        const restoredText = preferredText ?? titleEl.dataset[DATASET_ORIGINAL_TEXT] ?? titleEl.textContent ?? '';
 
         titleEl.empty();
         titleEl.textContent = restoredText;
 
-        delete titleEl.dataset[DATA_IS_PATCHED];
-        delete titleEl.dataset[DATA_RENDERED_LABEL];
-        delete titleEl.dataset[DATA_ORIGINAL_TEXT];
-
-        const headerEl = titleEl.closest(TAB_HEADER_SELECTOR);
-
-        if (headerEl instanceof HTMLElement) {
-            headerEl.setAttribute('aria-label', restoredText);
-            headerEl.setAttribute('title', restoredText);
-        }
+        delete titleEl.dataset[DATASET_IS_PATCHED];
+        delete titleEl.dataset[DATASET_RENDERED_LABEL];
+        delete titleEl.dataset[DATASET_ORIGINAL_TEXT];
 
         this.patchedTitleEls.delete(titleEl);
     }
@@ -416,30 +436,13 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
         }
 
         const innerHeaderEl = this.toHTMLElement(privateLeaf.tabHeaderInnerEl);
-        const closestHeaderEl = innerHeaderEl?.closest(TAB_HEADER_SELECTOR);
-        if (closestHeaderEl instanceof HTMLElement) {
+        const closestHeaderEl = this.toHTMLElement(innerHeaderEl?.closest(TAB_HEADER_SELECTOR));
+
+        if (closestHeaderEl) {
             return closestHeaderEl;
         }
 
-        const parent = leaf.parent as unknown as PrivateWorkspaceParent;
-        const parentEl = this.toHTMLElement(parent.containerEl);
-
-        if (!parentEl || !Array.isArray(parent.children)) {
-            return null;
-        }
-
-        const index = parent.children.indexOf(leaf);
-
-        if (index < 0) {
-            return null;
-        }
-
-        // Fallback for Obsidian versions where the private tab-header fields are
-        // absent or renamed. This assumes DOM tab headers are ordered like the
-        // leaves in their parent tab group.
-        const headers = Array.from(parentEl.querySelectorAll<HTMLElement>(TAB_HEADER_SELECTOR));
-
-        return headers[index] ?? null;
+        return null;
     }
 
     private observeDocumentForLeaf(leaf: WorkspaceLeaf): void {
@@ -483,7 +486,6 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
         observer.observe(doc.body, {
             childList: true,
             subtree: true,
-            characterData: true,
         });
 
         this.observersByDocument.set(doc, observer);
@@ -507,6 +509,21 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
     }
 
     /**
+     * Drains pending mutation records caused by our own DOM patching so the
+     * observer callback does not re-trigger a refresh in response to our own writes.
+     *
+     * This may also discard unrelated tab-header records queued in the same turn,
+     * which is an acceptable tradeoff here because every refresh is a full
+     * reconciliation pass and the next workspace event or tab-header mutation will
+     * schedule another pass.
+     */
+    private discardQueuedMutationRecords(): void {
+        for (const observer of this.observersByDocument.values()) {
+            observer.takeRecords();
+        }
+    }
+
+    /**
      * Safely narrows values from private Obsidian fields to HTMLElement.
      */
     private toHTMLElement(value: unknown): HTMLElement | null {
@@ -521,7 +538,7 @@ export default class UniquePathTabLabelsPlugin extends Plugin {
         // Popout windows have their own HTMLElement constructors, so a global
         // instanceof check can reject valid elements created in another document.
         if (ownerWindow && value instanceof ownerWindow.HTMLElement) {
-            return value as HTMLElement;
+            return value;
         }
 
         if (value instanceof HTMLElement) {

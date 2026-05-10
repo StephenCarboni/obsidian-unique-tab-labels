@@ -1,5 +1,5 @@
 {
-	"name": "obsidian-unique-tab-labels",
+	"name": "unique-tab-labels",
 	"version": "2026.5.10",
 	"description": "Attempts to make tab labels unique by prefixing the filename with the parent folders.",
 	"main": "main.js",
@@ -9,7 +9,7 @@
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
 		"version": "node version-bump.mjs && git add manifest.json versions.json",
 		"lint": "eslint .",
-		"repomix": "repomix . --no-file-summary",
+		"repomix": "repomix . --no-file-summary --ignore AGENTS.md",
 		"format": "prettier --write ./src styles.css"
 	},
 	"keywords": [],

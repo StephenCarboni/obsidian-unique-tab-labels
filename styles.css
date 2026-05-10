@@ -1,10 +1,10 @@
-.workspace-tab-header-inner-title[data-unique-path-tab-label='true'] {
+.workspace-tab-header-inner-title[data-unique-tab-label='true'] {
     --unique-tab-label-slash-spacing: 0.15em;
 
     white-space: nowrap;
 }
 
-.workspace-tab-header-inner-title[data-unique-path-tab-label='true'] .unique-path-tab-label-slash {
+.workspace-tab-header-inner-title[data-unique-tab-label='true'] .unique-tab-label-slash {
     color: var(--color-base-70);
     display: inline-block;
     margin-inline: var(--unique-tab-label-slash-spacing);
