@@ -1,0 +1,9 @@
+{
+	"id": "obsidian-unique-tab-labels",
+	"name": "Unique Tab Labels",
+	"version": "2026.5.10",
+	"minAppVersion": "1.12.7",
+	"description": "Attempts to make tab labels unique by prefixing the filename with the parent folders.",
+	"author": "StephenCarboni",
+	"isDesktopOnly": false
+}
