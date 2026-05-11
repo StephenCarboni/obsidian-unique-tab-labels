@@ -1,6 +1,6 @@
 {
 	"name": "unique-tab-labels",
-	"version": "2026.5.10",
+	"version": "2026.5.11",
 	"description": "Attempts to make tab labels unique by prefixing the filename with the parent folders.",
 	"main": "main.js",
 	"type": "module",

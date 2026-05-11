@@ -1,7 +1,7 @@
 {
 	"id": "unique-tab-labels",
 	"name": "Unique Tab Labels",
-	"version": "2026.5.10",
+	"version": "2026.5.11",
 	"minAppVersion": "1.12.7",
 	"description": "Attempts to make tab labels unique by prefixing the filename with the parent folders.",
 	"author": "Stephen Carboni",
