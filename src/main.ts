@@ -42,7 +42,7 @@ export default class UniqueTabLabelsPlugin extends Plugin {
     private patchedTitleEls = new Set<HTMLElement>();
     private observersByDocument = new Map<Document, MutationObserver>();
 
-    async onload(): Promise<void> {
+    onload(): void {
         this.unloaded = false;
 
         this.app.workspace.onLayoutReady(() => {
